@@ -214,6 +214,18 @@ class GrabTest(LayerHelpers):
         self.assertEqual(self.line(menu), b"grabbing\n")
         self.typed(menu)
 
+    def test_unmapping_a_grabbed_menu_gives_the_keyboard_back(self):
+        window, _ = self.open("test.first")
+        menu = self.notification("menu")
+        self.assertEqual(self.line(menu), b"focused\n")
+        self.assertEqual(self.line(menu), b"grabbing\n")
+        menu.stdin.write(b"unmap menu\n")
+        menu.stdin.flush()
+        self.assertEqual(self.line(menu), b"unfocused\n")
+        self.assertEqual(self.line(menu), b"unmapped menu\n")
+        self.assertEqual(self.focused(), [window["id"]],
+                         "unmapping the grabbed menu returns keyboard focus to the window")
+
     def test_a_grab_takes_the_pointer_from_the_window_under_it(self):
         window, client = self.open("test.first", stdout=True, scrolls=True)
         # The headless seat has a pointer once a virtual one comes, on the

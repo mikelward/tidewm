@@ -1230,6 +1230,36 @@ class BlockInAModeAtStartTest(KeysTest):
         self.assertEqual(self.shown(ipc), "inside", "and the mode has the bindings after its blocks")
 
 
+class MalformedBlockAtStartTest(KeysTest):
+    # Malformed output/input blocks must still skip to their own }, so they
+    # neither close an enclosing mode nor parse their body at top level.
+    CONFIG = ('bindsym Mod1+x workspace keyed\n'
+              'mode "resize" {\n'
+              '    output "" {\n'
+              '        scale 1\n'
+              '    }\n'
+              '    bindsym Mod1+y workspace inside\n'
+              '}\n'
+              'input type:bogus {\n'
+              '    repeat_rate 30\n'
+              '}\n'
+              'output "" {\n'
+              '    scale 1\n'
+              '}\n'
+              'bindsym Mod1+z workspace after\n')
+
+    def test_malformed_blocks_skip_their_body_and_keep_modes_closed(self):
+        errors = self.connect().request(GET_CONFIG)["errors"]
+        self.assertEqual(len(errors), 3, f"expected 3 header errors only, got {errors}")
+        self.assertIn(":3: output can't be in a mode", errors[0])
+        self.assertIn(":8: ", errors[1])
+        self.assertIn(":11: output needs a name", errors[2])
+        bindings = [(b["keys"], b["mode"]) for b in self.connect().request(GET_BINDINGS)]
+        self.assertEqual(bindings, [("Mod1+x", "default"), ("Mod1+z", "default"),
+                                    ("Mod1+y", "resize")],
+                         "malformed block's } didn't close the mode or leak bindings")
+
+
 class BlockInABadModeAtStartTest(KeysTest):
     # A mode that can't open, inside another, holding a block of its own
     CONFIG = ('mode "outer" {\n'

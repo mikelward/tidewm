@@ -2213,10 +2213,14 @@ settings_parse_text(Settings *s, char *text, SettingsVar **vars, size_t *nvars, 
 				settings_error(errors, line, "output can't be in a mode");
 				ok = 0;
 				/* A block's lines go with it, to its own } */
-				skipping = (name = settings_arg(&p)) && *name && !strcmp(p, "{");
+				skipping = opens;
 			} else if ((name = settings_arg(&p)) && *name && !strcmp(p, "{")) {
 				output = settings_strdup(name, strlen(name));
 				output_line = line;
+			} else if (opens) {
+				settings_error(errors, line, "output needs a name, or *, then {");
+				ok = 0;
+				skipping = 1;
 			} else {
 				ok &= settings_add_output(s, name, p, line, errors);
 			}
@@ -2227,7 +2231,7 @@ settings_parse_text(Settings *s, char *text, SettingsVar **vars, size_t *nvars, 
 				settings_error(errors, line, "input can't be in a mode");
 				ok = 0;
 				/* A block's lines go with it, to its own } */
-				skipping = !strcmp(p, "{");
+				skipping = opens;
 			} else if (!strcmp(p, "{")) {
 				char err[256];
 				if (settings_input_name_ok(name, err, sizeof(err))) {
@@ -2236,7 +2240,13 @@ settings_parse_text(Settings *s, char *text, SettingsVar **vars, size_t *nvars, 
 				} else {
 					settings_error(errors, line, "%s", err);
 					ok = 0;
+					skipping = 1;
 				}
+			} else if (opens) {
+				settings_error(errors, line, "input needs a device's identifier, "
+						"a type:, or *, then {");
+				ok = 0;
+				skipping = 1;
 			} else if (!*name) {
 				settings_error(errors, line, "input needs a device's identifier, "
 						"a type:, or *, then a setting");

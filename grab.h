@@ -89,9 +89,20 @@ static int
 grab_live(FocusGrab *g, struct wlr_surface *gone)
 {
 	GrabSurface *gs;
-	wl_list_for_each(gs, &g->surfaces, link)
-		if (gs->current && gs->surface->mapped && !grab_goes_with(gs->surface, gone))
-			return 1;
+	Client *c;
+	LayerSurface *l;
+	wl_list_for_each(gs, &g->surfaces, link) {
+		if (!gs->current || !gs->surface->mapped || grab_goes_with(gs->surface, gone))
+			continue;
+		c = NULL;
+		l = NULL;
+		if (toplevel_from_wlr_surface(gs->surface, &c, &l) < 0)
+			continue;
+		if ((c && (!client_surface(c) || !client_surface(c)->mapped))
+				|| (l && !l->layer_surface->surface->mapped))
+			continue;
+		return 1;
+	}
 	return 0;
 }
 
@@ -184,6 +195,18 @@ grab_focus(FocusGrab *g, struct wlr_surface *gone)
 		grab_focusing--;
 		focus_asked--;
 		return;
+	}
+	/* No other surface in the grab is mapped: give the keyboard back so it
+	 * doesn't stay stuck on the unmapping surface */
+	if (gone && grab_goes_with(focused, gone)) {
+		Client *next = focustop(selmon);
+		if (next && grab_goes_with(client_surface(next), gone))
+			next = NULL;
+		focus_asked++;
+		grab_focusing++;
+		focusclient(next, NULL, next != NULL);
+		grab_focusing--;
+		focus_asked--;
 	}
 }
 
