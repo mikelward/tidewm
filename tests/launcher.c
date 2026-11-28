@@ -425,6 +425,12 @@ main(int argc, char *argv[])
 			if (wl_display_roundtrip(display) < 0)
 				die("lost the compositor");
 			say("pong");
+		} else if (!strcmp(line, "unmap menu\n") && menu_surface) {
+			wl_surface_attach(menu_surface, NULL, 0, 0);
+			wl_surface_commit(menu_surface);
+			if (wl_display_roundtrip(display) < 0)
+				die("lost the compositor");
+			say("unmapped menu");
 		} else if (!strcmp(line, "close menu\n") && menu_surface) {
 			xdg_popup_destroy(popup);
 			xdg_surface_destroy(menu_xdg);
