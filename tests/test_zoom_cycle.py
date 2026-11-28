@@ -127,6 +127,17 @@ class ZoomCycleTest(TidewmTest):
         result, = self.connect().request(RUN_COMMAND, "zoom sideways")
         self.assertFalse(result["success"])
 
+    def test_locking_disarms_the_cycle(self):
+        # Alt held and Tab three times (focus on second, cycle armed), then
+        # lock: the cycle is disarmed, so Escape does not restore focus to
+        # third behind the lock screen and the stack order stays unchanged.
+        self.keyboard("56+ 15+ 15- 15+ 15- 15+ 15-")
+        locker = self.lock()
+        self.press("-k", "Escape")
+        self.unlock(locker)
+        self.assertEqual(self.stack(), ["test.first", "test.second", "test.third"])
+        self.assertEqual(self.focused(), ["test.second"])
+
 
 if __name__ == "__main__":
     unittest.main()

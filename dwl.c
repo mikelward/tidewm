@@ -893,7 +893,8 @@ buttonpress(struct wl_listener *listener, void *data)
 			focus_asked++;
 			focusclient(zone, NULL, 1);
 			focus_asked--;
-			fl_start(zone, sides, cursor->x, cursor->y);
+			if (!zone->isfullscreen && !zone->ismaximized)
+				fl_start(zone, sides, cursor->x, cursor->y);
 			return;
 		}
 		if (edge_mon) {
@@ -2301,10 +2302,11 @@ locksession(struct wl_listener *listener, void *data)
 	cur_lock = lock->lock = session_lock;
 	locked = 1;
 
-	/* Cancel any interactive move/resize and take the pointer focus away
-	 * from the clients below the lock screen */
+	/* Cancel any interactive move/resize, zoom cycle, and take the pointer
+	 * focus away from the clients below the lock screen */
 	cursor_mode = CurNormal;
 	grabc = NULL;
+	cycle_disarm();
 	motionnotify(0, NULL, 0, 0, 0, 0);
 
 	LISTEN(&session_lock->events.new_surface, &lock->new_surface, createlocksurface);
@@ -2915,8 +2917,10 @@ moveresize(const Arg *arg)
 	if (cursor_mode != CurNormal && cursor_mode != CurPressed)
 		return;
 	xytonode(cursor->x, cursor->y, NULL, &grabc, NULL, NULL, NULL);
-	if (!grabc || client_is_unmanaged(grabc) || grabc->isfullscreen)
+	if (!grabc || client_is_unmanaged(grabc) || grabc->isfullscreen || grabc->ismaximized) {
+		grabc = NULL;
 		return;
+	}
 	/* A tile's resize drags its master/stack edge, if it has one */
 	if (arg->ui == CurResize && split_start_tile(grabc, cursor->x)) {
 		grabc = NULL;
@@ -3122,19 +3126,22 @@ powermgrsetmode(struct wl_listener *listener, void *data)
 	struct wlr_output_power_v1_set_mode_event *event = data;
 	struct wlr_output_state state = {0};
 	Monitor *m = event->output->data;
+	int ok;
 
-	if (!m)
+	if (!m || (!m->wlr_output->enabled && !m->asleep))
 		return;
 
 	m->gamma_lut_changed = 1; /* Reapply gamma LUT when re-enabling the output */
 	wlr_output_state_set_enabled(&state, event->mode);
 	if (event->mode && m->want_has_adaptive_sync)
 		settings_adaptive_sync(m, m->want_adaptive_sync, &state);
-	if (wlr_output_commit_state(m->wlr_output, &state) && event->mode)
+	ok = wlr_output_commit_state(m->wlr_output, &state);
+	if (ok && event->mode)
 		m->want_has_adaptive_sync = 0;
 	wlr_output_state_finish(&state);
 
-	m->asleep = !event->mode;
+	if (ok)
+		m->asleep = !event->mode;
 	updatemons(NULL, NULL);
 }
 
@@ -4049,8 +4056,10 @@ unmapnotify(struct wl_listener *listener, void *data)
 		wl_list_remove(&c->x11_commit.link);
 #endif
 
-	wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
-	c->image_capture_scene = NULL;
+	if (c->image_capture_scene) {
+		wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
+		c->image_capture_scene = NULL;
+	}
 	c->image_capture_source = NULL;
 	shadow_detach(c); /* a tile's is outside the tree */
 	wlr_scene_node_destroy(&c->scene->node);
@@ -4374,7 +4383,7 @@ configurex11(struct wl_listener *listener, void *data)
 	int x, y;
 	float scale;
 	if (!client_surface(c) || !client_surface(c)->mapped
-			|| client_is_unmanaged(c)) {
+			|| client_is_unmanaged(c) || !c->mon) {
 		wlr_xwayland_surface_configure(c->surface.xwayland,
 				event->x, event->y, event->width, event->height);
 		return;

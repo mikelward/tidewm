@@ -405,5 +405,22 @@ class LoneWindowTest(ZoneTest):
         self.assertEqual(self.box(con), (x + w // 4, y, w // 2, h))
 
 
+class HeldFullscreenShadowTest(ZoneTest):
+    CONFIG = "focus_guard enable\n" + FLOAT + NO_BORDER
+
+    def test_dragging_a_held_fullscreen_floating_window_shadow_keeps_it_fullscreen(self):
+        self.command(self.connect(), "grant test.tile")
+        self.open("test.tile")
+        self.wm.open_window("test.float", "test.float", size="300x200", fullscreen=True)
+        held = self.ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new"
+                                   and e["container"]["app_id"] == "test.float")["container"]["id"]
+        self.assertEqual(self.windows()[held]["fullscreen_mode"], 0)
+        x, y, w, h = self.box(held)
+        self.drag(x + w + 4, y + h // 2, x + w + 4 + 50)
+        win = self.windows()[held]
+        self.assertEqual(win["fullscreen_mode"], 1)
+        self.assertEqual((win["rect"]["width"], win["rect"]["height"]), tuple(int(s) for s in self.size()))
+
+
 if __name__ == "__main__":
     unittest.main()
