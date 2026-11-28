@@ -128,6 +128,15 @@ class FloatingModifierTest(MouseTest):
         self.drag(window, "left", before["x"] + 120, before["y"] + 70)
         self.assertEqual(self.rect(window), before)
 
+    def test_super_drag_leaves_a_maximized_window_alone(self):
+        window = self.floating()
+        self.command(self.connect(), f"[con_id={window}] maximize enable")
+        before = self.rect(window)
+        self.assertEqual(self.moved_by(window, "logo", "super", "left"), (0, 0))
+        self.assertEqual(self.rect(window), before)
+        self.assertEqual(self.resized_to(window, "logo", "super", "right"), (before["width"], before["height"]))
+        self.assertEqual(self.rect(window), before)
+
 
 class TwoModifiersTest(MouseTest):
     CONFIG = "floating_modifier Mod4+Shift\n" + HOLD

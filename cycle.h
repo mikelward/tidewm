@@ -165,6 +165,15 @@ cycle_key(xkb_keysym_t sym)
 	return 1;
 }
 
+/* Disarms any pending zoom cycle without changing focus or order */
+static void
+cycle_disarm(void)
+{
+	zoomcycle.armed = 0;
+	zoomcycle.group = NULL;
+	zoomcycle.start = NULL;
+}
+
 /* c is going: it's no longer where focus goes back to */
 static void
 cycle_unmapped(Client *c)
