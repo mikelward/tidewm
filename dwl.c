@@ -724,8 +724,13 @@ arrange(Monitor *m)
 				continue;
 			c->recenter = 0;
 			recentered = 1;
-			if (c->isfloating && !c->isfullscreen)
-				placefloating(c, c->geom);
+			/* A fullscreen or maximized one stays covering what it
+			 * covers: the place it comes back to moves instead, at
+			 * that place's own size (placefloating) */
+			if (c->isfloating)
+				placefloating(c, c->ismaximized && c->unmaximized.width
+						? c->unmaximized
+						: c->isfullscreen ? c->prev : c->geom);
 		}
 	} while (recentered);
 	/* Floated, tiled, fullscreen or maximized, or not, it casts a shadow,
@@ -1835,7 +1840,10 @@ focusclient(Client *c, LayerSurface *l, int lift)
 		wl_list_insert(&fstack, &c->flink);
 		selmon = c->mon;
 		c->held = FgFree;
-		uncoverfor(c);
+		/* One mapping waits for its rules, which may minimize it or
+		 * send it elsewhere (mapnotify) */
+		if (c != fg_mapping)
+			uncoverfor(c);
 		/* Held no more, it goes fullscreen if it asked to while held */
 		if (c->wantsfullscreen)
 			setfullscreen(c, 1);
@@ -2434,6 +2442,10 @@ mapnotify(struct wl_listener *listener, void *data)
 	/* The config file's for_window rules, whose events wait for the new one */
 	settings_apply_rules(c);
 	fg_mapping = NULL;
+	/* Focused as it mapped, it ends what covers it now its rules have had
+	 * their say (focusclient): not if one minimized it, or sent it away */
+	if (c == focused_client && !c->isminimized)
+		uncoverfor(c);
 	lt_place_new(c, was_focused);
 	if (c->isfloating && !c->isfullscreen && c->mon) {
 #ifdef XWAYLAND
@@ -2457,8 +2469,9 @@ mapnotify(struct wl_listener *listener, void *data)
 	grab_mapped(client_surface(c));
 
 unset_fullscreen:
-	/* One the focus guard holds leaves the window you're in as it is */
-	if (c->held)
+	/* One the focus guard holds leaves the window you're in as it is, as
+	 * does one a rule minimized as it opened: it covers nothing */
+	if (c->held || c->isminimized)
 		return;
 	m = c->mon ? c->mon : xytomon(c->geom.x, c->geom.y);
 	/* A minimized one covers nothing, so it keeps it for coming back */
@@ -3441,9 +3454,12 @@ placefloating(Client *c, struct wlr_box asked)
 			: around.y + (around.height - box.height) / 2;
 	box.x = MAX(area.x, MIN(box.x, area.x + area.width - box.width));
 	box.y = MAX(area.y, MIN(box.y, area.y + area.height - box.height));
-	/* One that opened maximized takes this place once it isn't */
+	/* One that opened maximized takes this place once it isn't, and a
+	 * fullscreen one once it isn't */
 	if (c->ismaximized)
 		c->unmaximized = box;
+	else if (c->isfullscreen)
+		c->prev = box;
 	else
 		resize(c, box, 0);
 }

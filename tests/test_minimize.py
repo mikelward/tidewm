@@ -158,5 +158,62 @@ class MinimizeTest(TidewmTest):
         self.assertIn("No window to minimize", self.fails("minimize")["error"])
 
 
+class RuleMinimizedTest(TidewmTest):
+    """A window a for_window rule minimizes as it opens stays so, and
+    covers nothing: a grant that gives it focus doesn't bring it back, but
+    is used up, and it ends no other window's fullscreen."""
+    CONFIG = 'for_window [app_id="^test.hidden$"] minimize enable\n'
+
+    def setUp(self):
+        super().setUp()
+        self.ipc = self.connect()
+        self.ipc.subscribe("window")
+
+    def open(self, app_id):
+        _, con = self.open_window(self.ipc, app_id)
+        return con["id"]
+
+    def fullscreen(self, app_id):
+        con_id = self.open(app_id)
+        self.command(self.connect(), f"[con_id={con_id}] fullscreen enable")
+        return con_id
+
+    def current(self):
+        ws, = [w for w in self.connect().request(GET_WORKSPACES) if w["focused"]]
+        return ws["name"]
+
+    def test_a_grant_with_a_workspace_takes_it_there_still_minimized(self):
+        # A fullscreen window there, which it doesn't end
+        self.command(self.connect(), "workspace two")
+        video = self.fullscreen("test.video")
+        self.command(self.connect(), "workspace 1")
+        self.open("test.a")
+        self.command(self.connect(), "grant --workspace two test.hidden")
+        hidden = self.open("test.hidden")
+        windows = self.windows()
+        self.assertEqual((windows[hidden]["workspace"], windows[hidden]["minimized"],
+                          windows[hidden]["visible"]), ("two", True, False))
+        self.assertEqual(windows[video]["fullscreen_mode"], 1)
+        self.assertEqual(self.current(), "1")
+        # The grant is used up: the next one opens where you are
+        other = self.open("test.hidden")
+        self.assertEqual(self.windows()[other]["workspace"], "1")
+
+    def test_it_doesnt_end_a_fullscreen_window(self):
+        video = self.fullscreen("test.video")
+        hidden = self.open("test.hidden")
+        windows = self.windows()
+        self.assertEqual((windows[hidden]["minimized"], windows[video]["fullscreen_mode"],
+                          windows[video]["focused"]), (True, 1, True))
+
+    def test_a_grant_behind_a_fullscreen_window_doesnt_bring_it_back(self):
+        video = self.fullscreen("test.video")
+        self.command(self.connect(), "grant test.hidden")
+        hidden = self.open("test.hidden")
+        windows = self.windows()
+        self.assertEqual((windows[hidden]["minimized"], windows[video]["fullscreen_mode"]),
+                         (True, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
