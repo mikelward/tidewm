@@ -3533,7 +3533,11 @@ setfullscreen(Client *c, int fullscreen)
 			? LyrFS : c->isfloating ? LyrFloat : LyrTile]);
 
 	if (fullscreen) {
-		c->prev = c->geom;
+		/* The place it comes back to, unless it's fullscreen already,
+		 * when where it is now is just its output: moved to another
+		 * monitor, or asked again, it keeps the one it had */
+		if (changed)
+			c->prev = c->geom;
 		resize(c, c->mon->m, 0);
 	} else if (changed) {
 		/* restore previous size instead of arrange for floating windows since
@@ -3590,7 +3594,13 @@ setmon(Client *c, Monitor *m, Workspace *ws)
 	if (oldmon == m)
 		return;
 	c->mon = m;
-	c->prev = c->geom;
+	/* Its first place, which it comes back to if it opens fullscreen.
+	 * Moved, a fullscreen one keeps the place it had, and a maximized
+	 * one its unmaximized place: each comes back to it at its own size,
+	 * kept inside its new monitor's window area by resize() as a
+	 * floating window that moves is, below. */
+	if (!oldmon)
+		c->prev = c->geom;
 
 	/* Scene graph sends surface leave/enter events on move and resize */
 	if (oldmon)

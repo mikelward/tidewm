@@ -7,7 +7,7 @@ fullscreen one, and goes fullscreen once you go to it."""
 import select
 import unittest
 
-from harness import EVENT_WINDOW, TIMEOUT, TidewmTest
+from harness import EVENT_WINDOW, GET_OUTPUTS, TIMEOUT, TidewmTest
 
 
 class FullscreenHelpers(TidewmTest):
@@ -18,7 +18,7 @@ class FullscreenHelpers(TidewmTest):
         self.ipc = self.connect()
         self.ipc.subscribe("window")
 
-    def open(self, app_id, x11=False, fullscreen=False):
+    def open(self, app_id, x11=False, fullscreen=False, size=None):
         """Opens a window, returning its id and its client."""
         if x11:
             self.need(self.wm.x11, "X11 windows need tidewm built with XWAYLAND")
@@ -27,7 +27,7 @@ class FullscreenHelpers(TidewmTest):
                 "window_properties", {}).get("class") == app_id)
         else:
             client = self.wm.open_window(app_id, app_id, stdin=True, stdout=True,
-                                         fullscreen=fullscreen)
+                                         fullscreen=fullscreen, size=size)
             match = lambda e: e["change"] == "new" and e["container"]["app_id"] == app_id
         return self.ipc.next_event(EVENT_WINDOW, match)["container"]["id"], client
 
@@ -48,6 +48,9 @@ class FullscreenHelpers(TidewmTest):
 
     def fullscreen(self, con_id):
         return self.windows()[con_id]["fullscreen_mode"]
+
+    def rect(self, con_id):
+        return self.windows()[con_id]["rect"]
 
     def focused(self, con_id):
         return self.windows()[con_id]["focused"]
@@ -188,6 +191,53 @@ class TwoOutputTest(FullscreenHelpers):
                          ("HEADLESS-1", 0))
         self.go_to(window)
         self.assertEqual(self.fullscreen(window), 1)
+
+
+FLOAT = 'for_window [app_id="^test[.]float"] floating enable\n'
+
+
+class PlaceTest(FullscreenHelpers):
+    """A floating window leaving fullscreen comes back to its own place."""
+
+    CONFIG = FLOAT
+
+    def test_the_app_asking_again_keeps_the_place_it_comes_back_to(self):
+        window, client = self.open("test.float", size="600x400")
+        before = self.rect(window)
+        self.command(self.connect(), f"[con_id={window}] fullscreen enable")
+        self.told(client, "fullscreen")
+        self.send(client, "fullscreen")
+        self.heard(client)
+        self.command(self.connect(), f"[con_id={window}] fullscreen disable")
+        self.assertEqual(self.rect(window), before)
+
+
+class TwoOutputPlaceTest(FullscreenHelpers):
+    CONFIG = FLOAT
+    OUTPUTS = 2
+
+    def other(self, con_id):
+        output, = [o for o in self.connect().request(GET_OUTPUTS)
+                   if o["name"] != self.windows()[con_id]["output"]]
+        return output
+
+    def test_moved_to_another_output_it_comes_back_at_its_own_size(self):
+        # One that stays as it is, for where a floating window moved
+        # there goes
+        still, _ = self.open("test.float.still", size="600x400")
+        window, _ = self.open("test.float", size="600x400")
+        before = self.rect(window)
+        self.assertEqual(self.rect(still), before)
+        other = self.other(window)
+        self.command(self.connect(), f"[con_id={still}] move to output {other['name']}")
+        self.command(self.connect(), f"[con_id={window}] fullscreen enable")
+        self.command(self.connect(), f"[con_id={window}] move to output {other['name']}")
+        self.assertEqual((self.windows()[window]["output"], self.rect(window)),
+                         (other["name"], other["rect"]))
+        self.command(self.connect(), f"[con_id={window}] fullscreen disable")
+        rect = self.rect(window)
+        self.assertEqual((rect["width"], rect["height"]), (before["width"], before["height"]))
+        self.assertEqual(rect, self.rect(still))
 
 
 if __name__ == "__main__":
