@@ -235,6 +235,36 @@ class FollowTest(DialogHelpers):
         self.assertEqual(windows[parent]["rect"], self.area())
         self.assertCenteredOn(windows[dialog]["rect"], windows[parent]["rect"])
 
+    def test_a_fullscreen_dialog_comes_back_from_it_in_the_middle_of_its_parent(self):
+        self.open("test.other")  # so the parent is half the area here
+        parent, client = self.open("test.app")
+        dialog = self.dialog(client, "test.app")
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen enable")
+        self.command(self.connect(), f"[con_id={parent}] move to workspace two")
+        self.command(self.connect(), "workspace two")
+        self.assertEqual(self.window(dialog)["fullscreen_mode"], 1, "it stays fullscreen")
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen disable")
+        windows = self.windows()
+        self.assertEqual(windows[parent]["rect"], self.area())
+        self.assertCenteredOn(windows[dialog]["rect"], windows[parent]["rect"])
+
+    def test_a_maximized_fullscreen_dialog_keeps_its_own_size_as_it_follows(self):
+        self.open("test.other")  # so the parent is half the area here
+        parent, client = self.open("test.app")
+        dialog = self.dialog(client, "test.app")
+        size = self.window(dialog)["rect"]
+        self.command(self.connect(), f"[con_id={dialog}] maximize enable")
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen enable")
+        self.command(self.connect(), f"[con_id={parent}] move to workspace two")
+        self.command(self.connect(), "workspace two")
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen disable")
+        self.command(self.connect(), f"[con_id={dialog}] maximize disable")
+        windows = self.windows()
+        rect = windows[dialog]["rect"]
+        self.assertEqual((rect["width"], rect["height"]), (size["width"], size["height"]))
+        self.assertEqual(windows[parent]["rect"], self.area())
+        self.assertCenteredOn(rect, windows[parent]["rect"])
+
     def test_a_workspace_a_following_dialog_leaves_goes_when_its_empty(self):
         parent, client = self.open("test.app")
         dialog = self.dialog(client, "test.app")

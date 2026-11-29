@@ -266,7 +266,8 @@ floats it. One that floats as it opens goes in the middle of its parent,
 or of its monitor's window area without one, as big as it asks but no
 more than 80% of the monitor, as tide's SPEC §6.4 has it. A dialog stays
 above its parent, and follows it to another workspace or output, to the
-middle of it there. A browser's picture-in-picture window, titled
+middle of it there; a fullscreen one stays fullscreen, and comes back
+from it in the middle of its parent. A browser's picture-in-picture window, titled
 `Picture-in-Picture` or so, floats a quarter of the monitor each way in
 the window area's bottom right corner, and is sticky, on every workspace.
 A sticky window's dialogs stay with it, and a sticky dialog stays shown
@@ -287,6 +288,9 @@ when the window closes ([above](#focus-when-a-window-closes)), except
 that a window under the pointer on another monitor doesn't take it.
 It stays on its workspace, which stays while it waits, and focusing it,
 as tide's shell does from its tray, a grant or `focus`, brings it back.
+One a `for_window` rule minimizes as it opens stays minimized: a grant
+for it is used up, taking it to the grant's workspace if it names one,
+and it ends no other window's fullscreen.
 Nothing else minimizes a window: an app's own request does nothing.
 
 ### Windows kept open

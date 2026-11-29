@@ -669,8 +669,8 @@ fg_open(Client *c)
 }
 
 /* A new window has mapped, with its monitor, workspace and rules: one its
- * grant sends to another workspace goes there with focus, and one the
- * guard holds says it's urgent.
+ * grant sends to another workspace goes there with focus, unless a rule
+ * minimized it, and one the guard holds says it's urgent.
  *
  * A new window that took focus with no grant, one the guard let in, or
  * any with the guard off, is focus moving on: a dialog after a click is
@@ -680,10 +680,20 @@ static void
 fg_opened(Client *c, char *workspace)
 {
 	int granted = fg_granted == c;
+	Workspace *ws;
 	fg_granted = NULL;
 	fg_unaim();
-	if (workspace)
+	if (workspace && c->isminimized) {
+		/* A rule minimized it as it opened: it goes to the grant's
+		 * workspace, but stays minimized, its grant used up, since
+		 * focusing it would bring it back (focusclient) */
+		fg_focusing++;
+		if ((ws = ws_get(workspace)))
+			ws_move(c, ws);
+		fg_focusing--;
+	} else if (workspace) {
 		fg_focus(c, workspace);
+	}
 	free(workspace);
 	if (granted)
 		fg_defer(c);
