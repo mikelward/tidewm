@@ -441,6 +441,20 @@ class TwoOutputFollowTest(DialogHelpers):
                          (other["name"], other["name"]))
         self.assertCenteredOn(windows[dialog]["rect"], windows[parent]["rect"])
 
+    def test_a_fullscreen_dialog_that_follows_comes_back_at_its_own_size(self):
+        parent, client = self.open("test.app")
+        dialog = self.dialog(client, "test.app")
+        before = self.window(dialog)["rect"]
+        other, _ = self.other(parent)
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen enable")
+        self.command(self.connect(), f"[con_id={parent}] move to output {other['name']}")
+        self.command(self.connect(), f"[con_id={dialog}] fullscreen disable")
+        windows = self.windows()
+        rect = windows[dialog]["rect"]
+        self.assertEqual((windows[dialog]["output"], rect["width"], rect["height"]),
+                         (other["name"], before["width"], before["height"]))
+        self.assertCenteredOn(rect, windows[parent]["rect"])
+
 
 
 class PointerStartTest(TidewmTest):

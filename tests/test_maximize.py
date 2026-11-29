@@ -281,5 +281,51 @@ class FloatingTest(MaximizeHelpers):
                           area["y"] + area["height"] // 2))
 
 
+class TwoOutputFloatingTest(MaximizeHelpers):
+    """A floating window moved to another output maximized comes back to
+    its own size there, as one moved as it is."""
+
+    OUTPUTS = 2
+    CONFIG = 'for_window [app_id="^test[.]float"] floating enable\n'
+
+    def moved(self, fullscreen=False):
+        """Moves a maximized window, fullscreen too or not, to the other
+        output, and one as it is, returning their ids and the first's
+        place before."""
+        still, _ = self.open("test.float.still", size="600x400")
+        a, _ = self.open("test.float", size="600x400")
+        before = self.rect(a)
+        self.assertEqual(self.rect(still), before)
+        other, = [o for o in self.connect().request(GET_OUTPUTS)
+                  if o["name"] != self.windows()[a]["output"]]
+        self.command(self.connect(), f"[con_id={still}] move to output {other['name']}")
+        self.maximize(a)
+        self.changed(a, True)
+        if fullscreen:
+            self.command(self.connect(), f"[con_id={a}] fullscreen enable")
+        self.command(self.connect(), f"[con_id={a}] move to output {other['name']}")
+        self.assertEqual(self.windows()[a]["output"], other["name"])
+        if fullscreen:
+            self.command(self.connect(), f"[con_id={a}] fullscreen disable")
+        return a, still, before
+
+    def test_it_comes_back_at_its_own_size(self):
+        a, still, before = self.moved()
+        self.maximize(a, "disable")
+        self.changed(a, False)
+        rect = self.rect(a)
+        self.assertEqual((rect["width"], rect["height"]), (before["width"], before["height"]))
+        self.assertEqual(rect, self.rect(still))
+
+    def test_fullscreen_too_it_comes_back_at_its_own_size(self):
+        a, still, before = self.moved(fullscreen=True)
+        self.assertTrue(self.maximized(a))
+        self.maximize(a, "disable")
+        self.changed(a, False)
+        rect = self.rect(a)
+        self.assertEqual((rect["width"], rect["height"]), (before["width"], before["height"]))
+        self.assertEqual(rect, self.rect(still))
+
+
 if __name__ == "__main__":
     unittest.main()
