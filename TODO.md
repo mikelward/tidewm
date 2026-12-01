@@ -630,16 +630,29 @@ lands with a test.
    local.conf` a machine may not have, would then need a pattern
    (`local.con[f]`) or a way to mark it optional. tidesway decides with
    tidewm. Undecided (maintainer, 2026-11-15).
-7. **Session management**: xdg-session-management-v1 (wayland-protocols'
-   staging since 1.48), so an app that restarts, a browser updating say,
-   asks for each window's workspace back before it's shown. tide's shell
+7. **Session management**: `xdg-session-management-v1` (wayland-protocols'
+   staging since 1.48), so an app that restarts (a browser updating, say)
+   asks for each window's workspace back before it's shown, with zero flash
+   and exact identity even for identical-title windows. tide's shell
    matches reopened windows by title meanwhile, and sends them once
    they're shown (tide's SPEC.md §6.5). Remember a window's workspace,
-   floating geometry and minimized state under `~/.local/state`, as KWin
-   6.7.5 does its desktops. Also offer the draft's name,
-   `xx_session_manager_v1`, the only one Chromium speaks, behind its
-   `WaylandSessionManagement` feature (off by default, 2026-11). wlroots
-   has none yet (its MR 5321 is open); tidesway does it with tidewm.
+   floating geometry, monitor, and minimized/maximized state under
+   `~/.local/state`, as KWin 6.7.5+ does its desktops.
+   - **Upstream status (2026-12):** Chromium speaks only the draft
+     `xx_session_manager_v1` behind `--enable-features=WaylandSessionManagement`
+     (off by default); most other apps (Firefox, kitty, GTK4/Qt) do not
+     speak it yet, so `ReopenedData.qml` stays as the fallback. wlroots has
+     no helper yet (MR 5321 open); Hyprland has none; `tidesway` implements
+     it alongside `tidewm`.
+   - **Edge cases to handle:** advertise both `xdg_session_manager_v1` and
+     `xx_session_manager_v1`; coordinate with `ReopenedData.qml` and
+     `askForName` so compositor-restored windows aren't moved twice or
+     prompted; return `in_use` when a live client already holds a
+     `session_id`; use atomic writes and TTL pruning under `~/.local/state`;
+     recreate pruned workspaces and clamp/re-center floating geometry when
+     outputs change; keep restored hidden-workspace windows from stealing
+     focus or triggering urgent marks; isolate sessions with opaque
+     compositor-generated IDs scoped by app/security context.
 
 Deferred: tide's launcher and notifications hidden from capture (Decided,
 above).
