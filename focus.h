@@ -213,6 +213,44 @@ fg_lapsed(const FgGrant *g, uint64_t now)
 	return now - g->at > fg_grant_us();
 }
 
+static const char *
+fg_client_label(Client *c)
+{
+	const char *app = fg_raw_appid(c);
+	return app && *app ? app : "nameless window";
+}
+
+static void
+fg_format_apps(const FgGrant *g, char *buf, size_t size)
+{
+	size_t i, n = 0;
+	buf[0] = '\0';
+	if (!g->napps && g->pid) {
+		snprintf(buf, size, "pid %d", (int)g->pid);
+		return;
+	}
+	for (i = 0; i < g->napps && n + 1 < size; i++) {
+		int wrote = snprintf(buf + n, size - n, "%s%s", i ? ", " : "", g->apps[i]);
+		if (wrote < 0)
+			break;
+		n += (size_t)wrote < size - n ? (size_t)wrote : size - n - 1;
+	}
+}
+
+/* Logs a focus guard decision on stderr so `tide report-bug` has the
+ * compositor's reasons (tide SPEC §5.4). */
+static void __attribute__((format(printf, 1, 2)))
+fg_why(const char *fmt, ...)
+{
+	va_list ap;
+	fputs("tide why: ", stderr);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	fflush(stderr);
+}
+
 /* Drops the grants that have lapsed, but the or-recent ones, which
  * fg_lapse handles */
 static void
@@ -220,9 +258,16 @@ fg_expire(void)
 {
 	FgGrant *g, *tmp;
 	uint64_t now = fg_now();
-	wl_list_for_each_safe(g, tmp, &fg_grants, link)
-		if (!g->or_recent && fg_lapsed(g, now))
+	wl_list_for_each_safe(g, tmp, &fg_grants, link) {
+		if (!g->or_recent && fg_lapsed(g, now)) {
+			if (!g->canceled) {
+				char apps[256];
+				fg_format_apps(g, apps, sizeof(apps));
+				fg_why("drop the launch grant for %s: it lapsed", apps);
+			}
 			fg_free(g);
+		}
+	}
 }
 
 static int
@@ -246,15 +291,31 @@ fg_wildcard(const FgGrant *g)
  * window stays, canceled, until it's used or lapses: not a notification's,
  * nor a wildcard that can't tell its window from any other. */
 static void
-fg_cancel(void)
+fg_cancel(const char *cause)
 {
 	FgGrant *g, *tmp;
+	uint64_t now = fg_now();
+	char dropped[256] = "";
+	size_t n = 0;
 	wl_list_for_each_safe(g, tmp, &fg_grants, link) {
+		if (!g->canceled && !fg_lapsed(g, now)) {
+			char apps[128];
+			fg_format_apps(g, apps, sizeof(apps));
+			if (apps[0] && n + 1 < sizeof(dropped)) {
+				int wrote = snprintf(dropped + n, sizeof(dropped) - n,
+						"%s%s", n ? ", " : "", apps);
+				if (wrote > 0)
+					n += (size_t)wrote < sizeof(dropped) - n
+							? (size_t)wrote : sizeof(dropped) - n - 1;
+			}
+		}
 		if (g->origin_name && (!fg_wildcard(g) || g->pid))
 			g->canceled = 1;
 		else
 			fg_free(g);
 	}
+	if (dropped[0])
+		fg_why("drop the launch grant for %s: %s", dropped, cause);
 }
 
 /* Drops every grant, canceled or not */
@@ -451,15 +512,16 @@ fg_most_recent(char **apps, size_t napps)
 /* Brings up the most recent window of apps, as the guard, or says there's
  * none on stderr, naming them */
 static int
-fg_bring_up(char **apps, size_t napps, const char *why)
+fg_bring_up(char **apps, size_t napps, const char *cause)
 {
 	Client *c = fg_most_recent(apps, napps);
 	size_t i;
 	if (c) {
+		fg_why("focus %s: %s", fg_client_label(c), cause);
 		fg_focus(c, NULL);
 		return 1;
 	}
-	fprintf(stderr, "tidewm: %s: no window of", why);
+	fprintf(stderr, "tidewm: %s: no window of", cause);
 	for (i = 0; i < napps; i++)
 		fprintf(stderr, " %s", apps[i]);
 	fprintf(stderr, " to bring up\n");
@@ -548,7 +610,7 @@ fg_focus_recent(char *args, char *err, size_t errsize, int *parse)
 		snprintf(err, errsize, "No window of %.64s to bring up", apps[0]);
 		goto out;
 	}
-	fg_cancel();
+	fg_cancel("focus recent");
 	ok = fg_bring_up(apps, napps, "focus recent");
 out:
 	for (i = 0; i < napps; i++)
@@ -617,19 +679,26 @@ fg_unaim(void)
  * a status popup. A grant is used either way, so it's one-shot, and its
  * workspace taken. Returns that workspace, for fg_opened, or NULL. A
  * canceled grant's window may be aimed at another workspace (fg_aim). */
+static const char *fg_open_reason; /* why fg_open let a new window take focus; for fg_opened */
+static int fg_open_canceled; /* fg_open placed this window via a canceled grant; for fg_opened */
+
 static char *
 fg_open(Client *c)
 {
 	FgGrant *g;
 	char *ws;
 	int placed;
+	fg_open_reason = NULL;
+	fg_open_canceled = 0;
 	/* A window mapping again is new again: nothing holds it yet */
 	c->held = FgFree;
 	/* A status popup opens on screen as it is: unfocused even from the
 	 * app you're in, unmarked, and taking no grant */
 	if (fg_nameless(c)) {
-		if (fg_enabled())
+		if (fg_enabled()) {
 			c->held = FgPopup;
+			fg_why("leave %s unfocused: status popup", fg_client_label(c));
+		}
 		return NULL;
 	}
 	/* Grants first, so one is used up even by a window of the app you're
@@ -639,6 +708,7 @@ fg_open(Client *c)
 		g->workspace = NULL;
 		fg_free(g);
 		fg_granted = c;
+		fg_open_reason = "its launch grant held";
 		return ws;
 	}
 	/* Then a canceled one, for a window that isn't a dialog, which goes
@@ -651,20 +721,30 @@ fg_open(Client *c)
 			c->held = FgWaiting;
 			c->isurgent = 1;
 			c->urgent_seq = ++urgent_count;
+			fg_open_canceled = 1;
 			return NULL;
 		}
 	}
 	if (!fg_enabled())
 		return NULL;
 	/* Let in, it may take focus; fg_opened sees whether it did */
-	if (fg_same_app_as_active(c)
-			|| (fg_active && fg_class_in(c, portal_classes, LENGTH(portal_classes)))
-			|| (fg_prompt_may_focus() && fg_class_in(c, prompt_classes, LENGTH(prompt_classes))))
+	if (fg_same_app_as_active(c)) {
+		fg_open_reason = "same app as the focused window";
 		return NULL;
+	}
+	if (fg_active && fg_class_in(c, portal_classes, LENGTH(portal_classes))) {
+		fg_open_reason = "portal dialog while a window has focus";
+		return NULL;
+	}
+	if (fg_prompt_may_focus() && fg_class_in(c, prompt_classes, LENGTH(prompt_classes))) {
+		fg_open_reason = "authentication prompt after a key press";
+		return NULL;
+	}
 	/* Marked, its border and event coming as it maps: it has no border yet */
 	c->held = FgWaiting;
 	c->isurgent = 1;
 	c->urgent_seq = ++urgent_count;
+	fg_why("leave %s unfocused, marked for attention: nothing asked for it", fg_client_label(c));
 	return NULL;
 }
 
@@ -680,9 +760,17 @@ static void
 fg_opened(Client *c, char *workspace)
 {
 	int granted = fg_granted == c;
+	const char *reason = fg_open_reason;
+	int canceled = fg_open_canceled;
 	Workspace *ws;
 	fg_granted = NULL;
+	fg_open_reason = NULL;
+	fg_open_canceled = 0;
 	fg_unaim();
+	if (canceled && c->ws) {
+		fg_why("leave %s unfocused on workspace %s, marked for attention: its launch grant was canceled",
+				fg_client_label(c), c->ws->name);
+	}
 	if (workspace && c->isminimized) {
 		/* A rule minimized it as it opened: it goes to the grant's
 		 * workspace, but stays minimized, its grant used up, since
@@ -691,14 +779,27 @@ fg_opened(Client *c, char *workspace)
 		if ((ws = ws_get(workspace)))
 			ws_move(c, ws);
 		fg_focusing--;
+		if (reason)
+			fg_why("leave %s unfocused on workspace %s, minimized: %s",
+					fg_client_label(c), workspace, reason);
 	} else if (workspace) {
+		if (reason)
+			fg_why("focus %s, moving it to workspace %s: %s",
+					fg_client_label(c), workspace, reason);
 		fg_focus(c, workspace);
 	}
 	free(workspace);
 	if (granted)
 		fg_defer(c);
-	else if (c == focused_client)
-		fg_cancel();
+	if (reason && !workspace) {
+		if (c == focused_client || (granted && fg_deferred == ipc_id(&c->ipc_id)))
+			fg_why("focus %s: %s", fg_client_label(c), reason);
+		else
+			fg_why("leave %s unfocused: allowed (%s), but placed unfocused by a rule",
+					fg_client_label(c), reason);
+	}
+	if (!granted && c == focused_client)
+		fg_cancel("another window took focus");
 	if (c->held == FgWaiting && c->isurgent) {
 		ipc_event_window(c, "urgent");
 		ws_update_urgency(c->ws);
@@ -747,7 +848,7 @@ fg_focused(Client *c)
 			|| (!fg_active && !before && fg_active_ws == before_ws);
 	if (fg_focusing || returned || fg_mapping || deferred)
 		return;
-	fg_cancel();
+	fg_cancel("focus moved");
 }
 
 /* The window to focus as gone, the window you were in, closes or is
@@ -793,7 +894,7 @@ fg_after_leaving(Client *gone, Monitor *only)
 static void
 fg_key(void)
 {
-	fg_cancel();
+	fg_cancel("you pressed a key");
 	fg_last_key = fg_now();
 	fg_last_input.at = fg_last_key;
 	fg_last_input.button = 0;
@@ -803,7 +904,7 @@ fg_key(void)
 static void
 fg_click(void)
 {
-	fg_cancel();
+	fg_cancel("you clicked");
 	fg_last_input.at = fg_now();
 	fg_last_input.button = 1;
 	fg_last_input.window = 0;
@@ -854,9 +955,13 @@ fg_activate(Client *c)
 		 * with the window it had, so no new one is coming */
 		if ((g = fg_take(c, 1)))
 			fg_free(g);
+		if (c != focustop(selmon))
+			fg_why("leave %s unfocused, marked for attention: it asked for focus with no launch grant",
+					fg_client_label(c));
 		return 0;
 	}
 	fg_free(g);
+	fg_why("focus %s: it asked for focus while its launch grant held", fg_client_label(c));
 	fg_focus(c, NULL);
 	return 1;
 }
