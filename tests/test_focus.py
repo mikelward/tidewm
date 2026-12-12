@@ -1105,5 +1105,96 @@ class ConfigTest(GuardTest):
         self.assertEqual(self.state(window), (True, False))
 
 
+class WhyTest(GuardTest):
+    """The focus guard logs `tide why:` lines on stderr for windows it
+    focuses or leaves unfocused, and grants it drops (tide SPEC §5.4)."""
+
+    def log(self):
+        # Round-trip over IPC so mapnotify/fg_opened finishes and flushes stderr
+        self.windows()
+        return self.wm.output()
+
+    def test_open_grant_and_drop_reasons(self):
+        self.grant("test.allowed")
+        allowed, client = self.open("test.allowed")
+        self.assertIn("tide why: focus test.allowed: its launch grant held", self.log())
+
+        # Second window from the focused app is allowed in without a grant
+        self.open("test.allowed", "Two")
+        self.assertIn("tide why: focus test.allowed: same app as the focused window",
+                      self.log())
+
+        # Unasked window is left unfocused and marked
+        self.open("test.unasked")
+        self.assertIn("tide why: leave test.unasked unfocused, marked for attention: "
+                      "nothing asked for it", self.log())
+
+        # Status popup is left unfocused
+        self.open("", "")
+        self.assertIn("tide why: leave nameless window unfocused: status popup", self.log())
+
+        # Grant with --workspace logs the destination workspace
+        self.grant("--workspace work test.ws")
+        self.open("test.ws")
+        self.assertIn("tide why: focus test.ws, moving it to workspace work: its launch grant held",
+                      self.log())
+
+        # Moving workspaces drops active grants and places a late window back
+        self.grant("test.late")
+        self.command(self.connect(), "workspace 2")
+        self.assertIn("tide why: drop the launch grant for test.late: focus moved",
+                      self.log())
+        self.open("test.late")
+        self.assertIn("tide why: leave test.late unfocused on workspace work, "
+                      "marked for attention: its launch grant was canceled", self.log())
+
+        # Activation without a grant is refused; with a grant it focuses
+        self.activate(client, allowed)
+        self.assertIn("tide why: leave test.allowed unfocused, marked for attention: "
+                      "it asked for focus with no launch grant", self.log())
+        self.grant("test.allowed")
+        self.activate(client, allowed)
+        self.assertIn("tide why: focus test.allowed: it asked for focus while its launch grant held",
+                      self.log())
+
+        # focus recent logs the bring-up
+        self.command(self.connect(), "focus recent test.ws")
+        self.assertIn("tide why: focus test.ws: focus recent", self.log())
+
+
+class WhyRuleTest(GuardTest):
+    CONFIG = ('focus_guard enable\n'
+              'for_window [app_id="^test.app$" title="^Elsewhere$"] move to workspace two\n'
+              'for_window [app_id="^test.moved$"] move to workspace three\n')
+
+    def test_rule_placed_unfocused_window_does_not_claim_focus(self):
+        self.grant("test.app")
+        self.open("test.app", "One")
+        self.open("test.app", "Elsewhere")
+        self.windows()
+        log = self.wm.output()
+        self.assertNotIn("tide why: focus test.app: same app as the focused window", log)
+        self.assertIn("tide why: leave test.app unfocused: allowed "
+                      "(same app as the focused window), but placed unfocused by a rule", log)
+
+    def test_canceled_grant_with_workspace_rule_logs_final_workspace(self):
+        self.grant("test.moved")
+        self.command(self.connect(), "workspace two")
+        self.open("test.moved")
+        self.windows()
+        log = self.wm.output()
+        self.assertIn("tide why: leave test.moved unfocused on workspace three, "
+                      "marked for attention: its launch grant was canceled", log)
+
+
+class WhyGuardOffTest(GuardTest):
+    CONFIG = None
+
+    def test_guard_off_does_not_log_ordinary_windows(self):
+        self.open("test.plain")
+        self.windows()
+        self.assertNotIn("tide why:", self.wm.output())
+
+
 if __name__ == "__main__":
     unittest.main()
