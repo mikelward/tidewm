@@ -41,6 +41,7 @@
 #include <unistd.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_icccm.h>
+#include <xcb/randr.h>
 
 static void
 die(const char *msg)
@@ -221,6 +222,43 @@ sync_server(xcb_connection_t *conn)
 	free(xcb_get_input_focus_reply(conn, xcb_get_input_focus(conn), NULL));
 }
 
+/* Prints the active X11 desktop size from RandR's enabled CRTCs, or the
+ * core screen's size if RandR has none. Xwayland 26.1 exposes the
+ * physical wl_output mode as an emulated RandR mode and sizes the core
+ * root screen to fit it even when scaled, while the active CRTC keeps
+ * the logical xdg-output size. */
+static void
+report_screen(xcb_connection_t *conn, xcb_screen_t *screen)
+{
+	xcb_randr_get_screen_resources_current_reply_t *res;
+	xcb_randr_crtc_t *crtcs;
+	int i, n, w = 0, h = 0;
+
+	if ((res = xcb_randr_get_screen_resources_current_reply(conn,
+			xcb_randr_get_screen_resources_current(conn, screen->root), NULL))) {
+		crtcs = xcb_randr_get_screen_resources_current_crtcs(res);
+		n = xcb_randr_get_screen_resources_current_crtcs_length(res);
+		for (i = 0; i < n; i++) {
+			xcb_randr_get_crtc_info_reply_t *crtc = xcb_randr_get_crtc_info_reply(conn,
+					xcb_randr_get_crtc_info(conn, crtcs[i], res->config_timestamp), NULL);
+			if (crtc && crtc->mode != XCB_NONE) {
+				if (crtc->x + crtc->width > w)
+					w = crtc->x + crtc->width;
+				if (crtc->y + crtc->height > h)
+					h = crtc->y + crtc->height;
+			}
+			free(crtc);
+		}
+		free(res);
+	}
+	if (w <= 0 || h <= 0) {
+		w = screen->width_in_pixels;
+		h = screen->height_in_pixels;
+	}
+	printf("screen %d %d\n", w, h);
+	fflush(stdout);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -247,11 +285,8 @@ main(int argc, char *argv[])
 		die("can't connect to the X server");
 	screen = xcb_setup_roots_iterator(xcb_get_setup(conn)).data;
 	wait_for_wm(conn, screen->root);
-	if (reporting) {
-		printf("screen %u %u\n", (unsigned)screen->width_in_pixels,
-				(unsigned)screen->height_in_pixels);
-		fflush(stdout);
-	}
+	if (reporting)
+		report_screen(conn, screen);
 	win = xcb_generate_id(conn);
 	xcb_create_window(conn, XCB_COPY_FROM_PARENT, win, screen->root,
 			0, 0, 100, 100, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
