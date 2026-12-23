@@ -80,6 +80,7 @@ static int fg_focus_recent(char *args, char *err, size_t errsize, int *parse);
 /* layout.h, included after this file */
 static const Layout *lt_part_layout(Workspace *ws, Monitor *m);
 static int lt_masters(Monitor *m, Workspace *ws);
+static int lt_resize_col(Monitor *m, int tile_index, double delta);
 /* floating.h, likewise */
 static void fl_by_hand(Client *c, int floating);
 /* dim.h, likewise */
@@ -779,11 +780,21 @@ ipc_resize(Client *c, int sign, int axis, const IpcAmount a[2])
 		if (VISIBLEON(t, m) && !t->isfloating && !t->isfullscreen)
 			n++;
 	}
+	/* After an independent column drag, adjust the targeted window's own
+	 * column weight so grow/shrink moves it in the requested direction. */
+	if (m->col_n > 0) {
+		int rc = lt_resize_col(m, n, (double)sign * (double)step);
+		if (rc > 0)
+			return NULL;
+		if (rc < 0)
+			return "The window can't resize any further";
+	}
 	f = m->mfact + (float)sign * (n < lt_masters(m, c->ws) ? step : -step);
 	f = MAX(0.1f, MIN(f, 0.9f));
 	if (f == m->mfact)
 		return "The window can't resize any further";
 	m->mfact = f;
+	m->col_n = 0;
 	arrange(m);
 	return NULL;
 }
@@ -1386,6 +1397,7 @@ ipc_run_command(char *cmd, int *quit_after, Client *window)
 		if (f < 0.1f || f > 0.9f)
 			return ipc_json_success(0, "mfact must stay between 0.1 and 0.9");
 		selmon->mfact = f;
+		selmon->col_n = 0;
 		arrange(selmon);
 		return ipc_json_success(1, NULL);
 	}

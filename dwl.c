@@ -139,6 +139,8 @@ typedef struct {
 	const void *lt;
 	float mfact;
 	int nmaster;
+	int col_n;
+	double col_w[16];
 } LayoutMode;
 
 /* A workspace spans every monitor; see workspace.h */
@@ -287,6 +289,8 @@ struct Monitor {
 	float mfact;
 	int gamma_lut_changed;
 	int nmaster;
+	int col_n; /* dragged column widths (layout.h); 0: mfact's defaults */
+	double col_w[16];
 	double single; /* a lone window's width of its part's own (layout.h); 0: the rules' */
 	char ltsymbol[16];
 	int asleep;
@@ -2035,6 +2039,7 @@ incnmaster(const Arg *arg)
 	if (!arg || !selmon)
 		return;
 	selmon->nmaster = MAX(selmon->nmaster + arg->i, 0);
+	selmon->col_n = 0;
 	arrange(selmon);
 }
 
@@ -3583,6 +3588,7 @@ setmfact(const Arg *arg)
 	if (f < 0.1 || f > 0.9)
 		return;
 	selmon->mfact = f;
+	selmon->col_n = 0;
 	arrange(selmon);
 }
 

@@ -172,6 +172,98 @@ lt_single(Monitor *m)
 	return 1;
 }
 
+/* Column weights for multi-column layouts (threecol with 2+ stack windows,
+ * twocol with 2+ columns), into w[0..k-1] summing to 1. Returns k, or 0 for
+ * single-column or plain 2-column mfact layouts. */
+static int
+lt_col_weights(Monitor *m, int n, double w[16])
+{
+	void (*fn)(Monitor *) = m->lt[m->sellt]->arrange;
+	int nm, k, i;
+	if (fn == threecol) {
+		nm = MIN(MAX(m->nmaster, 1), n);
+		if (n - nm < 2)
+			return 0;
+		if (m->col_n == 3) {
+			memcpy(w, m->col_w, 3 * sizeof(w[0]));
+			return 3;
+		}
+		w[0] = (1.0 - m->mfact) / 2.0;
+		w[1] = m->mfact;
+		w[2] = (1.0 - m->mfact) / 2.0;
+		return 3;
+	}
+	if (fn == twocol) {
+		nm = MIN(MAX(m->nmaster, 1), MIN(n, 15));
+		k = nm == n ? nm : nm + 1;
+		if (k < 2)
+			return 0;
+		if (m->col_n == k) {
+			memcpy(w, m->col_w, (size_t)k * sizeof(w[0]));
+			return k;
+		}
+		if (nm == n) {
+			for (i = 0; i < nm; i++)
+				w[i] = 1.0 / nm;
+		} else {
+			for (i = 0; i < nm; i++)
+				w[i] = m->mfact / nm;
+			w[nm] = 1.0 - m->mfact;
+		}
+		return k;
+	}
+	return 0;
+}
+
+/* Adjusts tile_index's column weight by delta when custom column weights
+ * are active, scaling the other columns so every column stays at or above
+ * min_w and their weights still sum to 1. Returns 1 if adjusted, -1 if
+ * clamped with no change, or 0 if no custom weights apply. */
+static int
+lt_resize_col(Monitor *m, int tile_index, double delta)
+{
+	double w[16], min_w, max_w, target, other, other_new, slack, sum = 0;
+	int total = lt_count(m), k = lt_col_weights(m, total, w), nm, col, i;
+	void (*fn)(Monitor *) = m->lt[m->sellt]->arrange;
+	if (m->col_n <= 0 || k < 2 || m->col_n != k)
+		return 0;
+	nm = MIN(MAX(m->nmaster, 1), fn == twocol ? MIN(total, 15) : total);
+	if (fn == twocol)
+		col = tile_index < nm ? tile_index : nm;
+	else
+		col = tile_index < nm ? 1 : ((tile_index - nm) % 2 == 0 ? 2 : 0);
+	min_w = k == 2 ? 0.1 : 0.05 / (double)(k - 1);
+	max_w = 1.0 - (double)(k - 1) * min_w;
+	target = MAX(min_w, MIN(max_w, w[col] + delta));
+	if (fabs(target - w[col]) < 1e-9)
+		return -1;
+	other = 1.0 - w[col];
+	other_new = 1.0 - target;
+	if (other_new < other) {
+		slack = other - (double)(k - 1) * min_w;
+		for (i = 0; i < k; i++)
+			if (i != col)
+				w[i] = min_w + (w[i] - min_w)
+					* ((other_new - (double)(k - 1) * min_w) / slack);
+	} else {
+		for (i = 0; i < k; i++)
+			if (i != col)
+				w[i] *= other_new / other;
+	}
+	w[col] = target;
+	for (i = 0; i < k; i++)
+		m->col_w[i] = w[i];
+	if (fn == threecol) {
+		m->mfact = (float)MAX(0.1, MIN(0.9, w[1]));
+	} else if (fn == twocol && nm < total) {
+		for (i = 0; i < nm; i++)
+			sum += w[i];
+		m->mfact = (float)MAX(0.1, MIN(0.9, sum));
+	}
+	arrange(m);
+	return 1;
+}
+
 /* The master centered, with a stack either side. With one stack window
  * there's nothing to balance, so it's the master and one column. Stack
  * windows go right, left, right..., so adding one never moves another to
@@ -182,7 +274,7 @@ threecol(Monitor *m)
 	int n = lt_count(m), nm, s, nright, r = 0, l = 0, k;
 	struct wlr_box *boxes, cols[3], *right, *left;
 	double two[2] = {m->mfact, 1 - m->mfact};
-	double three[3] = {(1 - m->mfact) / 2, m->mfact, (1 - m->mfact) / 2};
+	double three[16];
 	if (!n)
 		return;
 	boxes = ecalloc((size_t)n, sizeof(*boxes));
@@ -195,6 +287,7 @@ threecol(Monitor *m)
 		lt_rows(cols[0], nm, boxes);
 		boxes[nm] = cols[1];
 	} else {
+		lt_col_weights(m, n, three);
 		lt_columns(m->w, three, 3, cols);
 		nright = (s + 1) / 2;
 		right = ecalloc((size_t)nright, sizeof(*right));
@@ -217,7 +310,7 @@ threecol(Monitor *m)
 void
 twocol(Monitor *m)
 {
-	int n = lt_count(m), nm, i;
+	int n = lt_count(m), nm, k, i;
 	struct wlr_box *boxes, cols[16];
 	double w[16];
 	if (!n)
@@ -225,10 +318,12 @@ twocol(Monitor *m)
 	boxes = ecalloc((size_t)n, sizeof(*boxes));
 	/* At most 15 master columns, which fit lt_columns' arrays */
 	nm = MIN(MAX(m->nmaster, 1), MIN(n, 15));
-	for (i = 0; i < nm; i++)
-		w[i] = nm == n ? 1 : m->mfact / nm;
-	w[nm] = 1 - m->mfact;
-	lt_columns(m->w, w, nm == n ? nm : nm + 1, cols);
+	k = lt_col_weights(m, n, w);
+	if (k < 2) {
+		w[0] = 1.0;
+		k = 1;
+	}
+	lt_columns(m->w, w, k, cols);
 	for (i = 0; i < nm; i++)
 		boxes[i] = cols[i];
 	if (nm < n)
@@ -289,8 +384,8 @@ lt_mode_defaults(const char *output, const Layout *lt, float *mfact, int *nmaste
 	}
 }
 
-/* Keeps old's mfact and nmaster on m, and gives m those it had for lt, or
- * lt's defaults. */
+/* Keeps old's mfact, nmaster and column weights on m, and gives m those
+ * it had for lt, or lt's defaults. */
 static void
 lt_switch(Monitor *m, const Layout *old, const Layout *lt)
 {
@@ -302,6 +397,8 @@ lt_switch(Monitor *m, const Layout *old, const Layout *lt)
 			m->modes[i].lt = old;
 			m->modes[i].mfact = m->mfact;
 			m->modes[i].nmaster = m->nmaster;
+			m->modes[i].col_n = m->col_n;
+			memcpy(m->modes[i].col_w, m->col_w, sizeof(m->col_w));
 			break;
 		}
 	}
@@ -309,10 +406,13 @@ lt_switch(Monitor *m, const Layout *old, const Layout *lt)
 		if (m->modes[i].lt == lt) {
 			m->mfact = m->modes[i].mfact;
 			m->nmaster = m->modes[i].nmaster;
+			m->col_n = m->modes[i].col_n;
+			memcpy(m->col_w, m->modes[i].col_w, sizeof(m->col_w));
 			return;
 		}
 	}
 	lt_mode_defaults(m->wlr_output->name, lt, &m->mfact, &m->nmaster);
+	m->col_n = 0;
 }
 
 /* A workspace's part on a monitor, while another workspace is current:
@@ -327,6 +427,8 @@ typedef struct {
 	unsigned int sellt;
 	float mfact;
 	int nmaster;
+	int col_n;
+	double col_w[16];
 	double single; /* its lone window's width of its own; 0: the rules' */
 	LayoutMode modes[LENGTH(((Monitor *)0)->modes)];
 } LtPart;
@@ -386,6 +488,7 @@ lt_defaults_for(Monitor *m)
 	m->lt[1] = &layouts[LENGTH(layouts) > 1 && lt != &layouts[1]];
 	m->sellt = 0;
 	m->single = 0;
+	m->col_n = 0;
 	/* Not the layout before it, which lt_switch would keep: fresh values */
 	lt_mode_defaults(m->wlr_output->name, lt, &m->mfact, &m->nmaster);
 	strncpy(m->ltsymbol, lt->symbol, LENGTH(m->ltsymbol));
@@ -478,12 +581,14 @@ lt_reset_modes(void)
 	LtPart *p;
 	wl_list_for_each(p, &lt_parts, link) {
 		memset(p->modes, 0, sizeof(p->modes));
+		p->col_n = 0;
 		lt_mode_defaults(p->output, p->lt[p->sellt], &p->mfact, &p->nmaster);
 	}
 	wl_list_for_each(m, &mons, link) {
 		if (!m->lt_settled)
 			continue;
 		memset(m->modes, 0, sizeof(m->modes));
+		m->col_n = 0;
 		lt_mode_defaults(m->wlr_output->name, m->lt[m->sellt], &m->mfact, &m->nmaster);
 		arrange(m);
 	}
@@ -498,6 +603,8 @@ lt_store(Monitor *m, Workspace *ws)
 	p->sellt = m->sellt;
 	p->mfact = m->mfact;
 	p->nmaster = m->nmaster;
+	p->col_n = m->col_n;
+	memcpy(p->col_w, m->col_w, sizeof(m->col_w));
 	p->single = m->single;
 	memcpy(p->modes, m->modes, sizeof(p->modes));
 }
@@ -516,6 +623,8 @@ lt_restore(Monitor *m, Workspace *ws)
 	m->sellt = p->sellt;
 	m->mfact = p->mfact;
 	m->nmaster = p->nmaster;
+	m->col_n = p->col_n;
+	memcpy(m->col_w, p->col_w, sizeof(m->col_w));
 	m->single = p->single;
 	memcpy(m->modes, p->modes, sizeof(m->modes));
 	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));

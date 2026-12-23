@@ -32,14 +32,15 @@
  * the tile the press is. A tile with no edge floats, as dwl's does.
  */
 
-enum { EdgeSplit, EdgeCenter, EdgeLone }; /* SplitEdge.kind */
+enum { EdgeSplit, EdgeCol, EdgeLone }; /* SplitEdge.kind */
 
 typedef struct {
 	int x; /* layout-relative */
 	int kind; /* EdgeSplit: mfact is its share of the width from the left;
-	           * EdgeCenter: a side of threecol's centered master;
+	           * EdgeCol: boundary between column col and col + 1 of ncols;
 	           * EdgeLone: a side of a lone window */
-	int right; /* EdgeCenter, EdgeLone: the right side */
+	int right; /* EdgeLone: the right side */
+	int col, ncols; /* EdgeCol: left column index and total columns */
 	/* A shadow across it (split_shadows): how far it reaches left and
 	 * right of the edge, from top to bottom */
 	int before, after, top, bottom;
@@ -68,55 +69,58 @@ static int shadow_mode(void);
 static int shadow_range(void);
 static int fl_reach(void);
 
-/* m's edges as its layout places its tiles now, into out, which holds 2.
- * Returns how many. */
+/* m's interior vertical edges as its layout places its tiles now, into
+ * out, which holds 16. Returns how many. Screen edges are never returned. */
 static int
 split_edges(Monitor *m, SplitEdge *out)
 {
-	void (*arrange)(Monitor *) = m->lt[m->sellt]->arrange;
-	int n = lt_count(m), nm, i;
+	void (*fn)(Monitor *) = m->lt[m->sellt]->arrange;
+	int n = lt_count(m), nm, k, i;
 	struct wlr_box box, cols[16];
 	double w[16];
-	if (!arrange || !n)
+	if (!fn || !n)
 		return 0;
 	if (n == 1) {
 		box = lt_single_box(m);
-		out[0] = (SplitEdge){box.x, EdgeLone, 0};
-		out[1] = (SplitEdge){box.x + box.width, EdgeLone, 1};
+		if (box.width >= m->w.width)
+			return 0;
+		out[0] = (SplitEdge){.x = box.x, .kind = EdgeLone, .right = 0};
+		out[1] = (SplitEdge){.x = box.x + box.width, .kind = EdgeLone, .right = 1};
 		return 2;
 	}
-	if (arrange == tile) {
+	if (fn == tile) {
 		if (m->nmaster <= 0 || n <= m->nmaster)
 			return 0;
 		/* As tile() rounds the masters' width */
-		out[0] = (SplitEdge){m->w.x + (int)roundf((float)m->w.width * m->mfact), EdgeSplit, 0};
+		out[0] = (SplitEdge){
+			.x = m->w.x + (int)roundf((float)m->w.width * m->mfact),
+			.kind = EdgeSplit,
+		};
 		return 1;
 	}
-	if (arrange == threecol) {
+	if (fn == threecol) {
 		nm = MIN(MAX(m->nmaster, 1), n);
 		if (n - nm == 0)
 			return 0;
 		if (n - nm == 1) {
 			lt_columns(m->w, (double[]){m->mfact, 1 - m->mfact}, 2, cols);
-			out[0] = (SplitEdge){cols[1].x, EdgeSplit, 0};
+			out[0] = (SplitEdge){.x = cols[1].x, .kind = EdgeSplit};
 			return 1;
 		}
-		lt_columns(m->w, (double[]){(1 - m->mfact) / 2, m->mfact, (1 - m->mfact) / 2}, 3, cols);
-		out[0] = (SplitEdge){cols[1].x, EdgeCenter, 0};
-		out[1] = (SplitEdge){cols[2].x, EdgeCenter, 1};
-		return 2;
+		k = lt_col_weights(m, n, w);
+		lt_columns(m->w, w, k, cols);
+		for (i = 0; i < k - 1; i++)
+			out[i] = (SplitEdge){.x = cols[i + 1].x, .kind = EdgeCol, .col = i, .ncols = k};
+		return k - 1;
 	}
-	if (arrange == twocol) {
-		nm = MIN(MAX(m->nmaster, 1), MIN(n, 15));
-		if (nm == n)
+	if (fn == twocol) {
+		k = lt_col_weights(m, n, w);
+		if (k < 2)
 			return 0;
-		/* twocol's own weights, so the edge rounds as its columns do */
-		for (i = 0; i < nm; i++)
-			w[i] = m->mfact / nm;
-		w[nm] = 1 - m->mfact;
-		lt_columns(m->w, w, nm + 1, cols);
-		out[0] = (SplitEdge){cols[nm].x, EdgeSplit, 0};
-		return 1;
+		lt_columns(m->w, w, k, cols);
+		for (i = 0; i < k - 1; i++)
+			out[i] = (SplitEdge){.x = cols[i + 1].x, .kind = EdgeCol, .col = i, .ncols = k};
+		return k - 1;
 	}
 	return 0;
 }
@@ -166,11 +170,12 @@ static Monitor *
 split_edge_at(double x, double y, SplitEdge *found)
 {
 	Monitor *m = xytomon(x, y);
-	SplitEdge edges[2];
+	SplitEdge edges[16];
 	struct wlr_surface *surface = NULL;
 	Client *c = NULL, *f;
 	LayerSurface *l = NULL;
-	int grab = split_grab(), reach = fl_reach(), before, after, n, i;
+	int grab = split_grab(), reach = fl_reach(), before, after, n, i, best = -1;
+	double dist, best_dist = 0;
 	/* A popup's pointer grab, a menu's, or a focus grab: a press outside
 	 * it closes it */
 	if (grab <= 0 || locked || !m || m != selmon || !m->lt_settled || seat->drag
@@ -187,15 +192,24 @@ split_edge_at(double x, double y, SplitEdge *found)
 			before = MAX(grab, edges[i].before);
 			after = MAX(grab, edges[i].after);
 		}
-		if (x >= edges[i].x - before && x < edges[i].x + after)
-			break;
+		if (x >= edges[i].x - before && x < edges[i].x + after) {
+			dist = fabs(x - edges[i].x);
+			if (best < 0 || dist < best_dist) {
+				best = i;
+				best_dist = dist;
+			}
+		}
 	}
-	if (i == n)
+	if (best < 0)
 		return NULL;
-	/* What's over the tiles there takes the press: a layer surface or its
-	 * popup, a floating or unmanaged window, or a window's popup */
+	/* What's over the tiles there takes the press: a top or overlay layer
+	 * surface or any layer popup, a floating or unmanaged window, or a
+	 * window's popup. Background and bottom layers (wallpapers) sit under
+	 * the tiles, so a lone window's shadow over one still drags. */
 	xytonode(x, y, &surface, &c, &l, NULL, NULL);
-	if (l || (c && (c->isfloating || client_is_unmanaged(c)
+	if ((l && (l->layer_surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP
+			|| (surface && wlr_surface_get_root_surface(surface) != l->layer_surface->surface)))
+			|| (c && (c->isfloating || client_is_unmanaged(c)
 			|| wlr_surface_get_root_surface(surface) != client_surface(c))))
 		return NULL;
 	/* A floating window's border, which isn't a surface, and the zone
@@ -205,7 +219,7 @@ split_edge_at(double x, double y, SplitEdge *found)
 				&& y >= f->geom.y - reach && x < f->geom.x + f->geom.width + reach
 				&& y < f->geom.y + f->geom.height + reach)
 			return NULL;
-	*found = edges[i];
+	*found = edges[best];
 	return m;
 }
 
@@ -231,7 +245,7 @@ split_start(Monitor *m, const SplitEdge *e, double x)
 static int
 split_start_tile(Client *c, double x)
 {
-	SplitEdge edges[2];
+	SplitEdge edges[16];
 	int n, i, best = 0;
 	if (!c->mon || c->isfloating || c->isfullscreen || c->ismaximized
 			|| !VISIBLEON(c, c->mon) || split_covered(c->mon)
@@ -244,41 +258,69 @@ split_start_tile(Client *c, double x)
 	return 1;
 }
 
-/* The pointer at x, during a drag: the mfact, or the lone window's width,
- * that puts the edge there, keeping its offset. While the workspace or the
- * layout isn't the one dragged, nothing changes. */
+/* The pointer at x, during a drag: moves only the dragged edge, keeping
+ * its offset. While the workspace or the layout isn't the one dragged,
+ * nothing changes. */
 static void
 split_follow(double x)
 {
 	Monitor *m = split_drag.m;
-	double v;
+	double v, w[16], prefix = 0, pair, min_w, left_w, sum = 0;
 	float f;
+	int n, k, c, nm, i;
 	if (x != split_drag.start)
 		split_drag.moved = 1;
 	if (!m || !split_drag.moved || curws != split_drag.ws || !m->lt_settled
 			|| m->lt[m->sellt] != split_drag.lt || m->w.width <= 0)
 		return;
 	x -= split_drag.offset;
-	if (split_drag.edge.kind == EdgeSplit) {
-		v = (x - m->w.x) / m->w.width;
-	} else {
-		/* A centered master's side, or a lone window's: the edge's
-		 * distance from the center is half its width. Past the center,
-		 * it stays at its narrowest. */
+	if (split_drag.edge.kind == EdgeLone) {
 		v = 2 * (x - (m->w.x + m->w.width / 2.0)) / m->w.width;
 		if (!split_drag.edge.right)
 			v = -v;
-	}
-	if (split_drag.edge.kind == EdgeLone) {
 		v = MAX(0.1, MIN(v, 1));
 		if (v == m->single)
 			return;
 		m->single = v;
+	} else if (split_drag.edge.kind == EdgeCol) {
+		n = lt_count(m);
+		k = lt_col_weights(m, n, w);
+		c = split_drag.edge.col;
+		if (k != split_drag.edge.ncols || c < 0 || c + 1 >= k)
+			return;
+		for (i = 0; i < c; i++)
+			prefix += w[i];
+		pair = w[c] + w[c + 1];
+		/* Valid mfact in [0.1, 0.9] can give columns as narrow as
+		 * 0.1 / (k - 1); half that keeps every edge movable without jumping. */
+		min_w = k == 2 ? 0.1 : 0.05 / (k - 1);
+		if (min_w > pair / 2.0)
+			min_w = pair / 2.0;
+		v = (x - m->w.x) / (double)m->w.width;
+		left_w = MAX(min_w, MIN(v - prefix, pair - min_w));
+		if (left_w == w[c] && m->col_n == k)
+			return;
+		w[c] = left_w;
+		w[c + 1] = pair - left_w;
+		memcpy(m->col_w, w, (size_t)k * sizeof(w[0]));
+		m->col_n = k;
+		if (m->lt[m->sellt]->arrange == threecol) {
+			m->mfact = (float)MAX(0.1, MIN(w[1], 0.9));
+		} else if (m->lt[m->sellt]->arrange == twocol) {
+			nm = MIN(MAX(m->nmaster, 1), MIN(n, 15));
+			if (nm < n) {
+				for (i = 0; i < nm; i++)
+					sum += w[i];
+				m->mfact = (float)MAX(0.1, MIN(sum, 0.9));
+			}
+		}
 	} else {
+		v = (x - m->w.x) / (double)m->w.width;
 		f = (float)MAX(0.1, MIN(v, 0.9));
-		if (f == m->mfact)
+		if (f == m->mfact && m->col_n == 0)
 			return;
 		m->mfact = f;
+		m->col_n = 0;
 	}
 	arrange(m);
 }
