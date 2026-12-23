@@ -120,9 +120,9 @@ tests/client: tests/client.c tests/xdg-shell-client-protocol.h tests/xdg-shell-p
 # tests/x11client needs XWayland's xcb libraries. The substitution makes it
 # a prerequisite only when XWAYLAND is set, as it is for CI's tests.
 tests/x11client: tests/x11client.c
-	$(CC) tests/x11client.c `$(PKG_CONFIG) --cflags xcb xcb-icccm` \
+	$(CC) tests/x11client.c `$(PKG_CONFIG) --cflags xcb xcb-icccm xcb-randr` \
 		$(DWLDEVCFLAGS) $(CFLAGS) $(LDFLAGS) \
-		`$(PKG_CONFIG) --libs xcb xcb-icccm` -o $@
+		`$(PKG_CONFIG) --libs xcb xcb-icccm xcb-randr` -o $@
 tests/ext-workspace-v1-client-protocol.h:
 	$(WAYLAND_SCANNER) client-header \
 		$(WAYLAND_PROTOCOLS)/staging/ext-workspace/ext-workspace-v1.xml $@
