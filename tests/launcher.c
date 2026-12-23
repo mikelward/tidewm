@@ -9,6 +9,8 @@
  * With "bar", it's a bar instead: a top layer surface along the top, 30 px
  * high, that keeps windows out of its space and takes no keys.
  *
+ * With "wallpaper", it's a background layer surface covering the output.
+ *
  * With "notification", it's a notification with a reply field: a top
  * layer surface in the top right corner, 200x100, that takes the keyboard
  * on demand, when it's clicked. It prints "focused" when it gets the
@@ -300,6 +302,7 @@ main(int argc, char *argv[])
 	char line[64];
 
 	int bar = argc == 2 && !strcmp(argv[1], "bar");
+	int wallpaper = argc == 2 && !strcmp(argv[1], "wallpaper");
 	int early_menu = argc == 2 && !strcmp(argv[1], "early-menu");
 	int menu = early_menu || (argc == 2 && !strcmp(argv[1], "menu"));
 	int pair = argc == 2 && !strcmp(argv[1], "pair");
@@ -308,8 +311,8 @@ main(int argc, char *argv[])
 	int center = menu || pair || early || (argc == 2 && !strcmp(argv[1], "center"));
 	int notification = center || (argc == 2 && !strcmp(argv[1], "notification"));
 
-	if (argc != 1 && !bar && !notification && !self_grab)
-		die("usage: launcher [bar|notification|center|menu|early-menu|pair|grab|early]");
+	if (argc != 1 && !bar && !wallpaper && !notification && !self_grab)
+		die("usage: launcher [bar|wallpaper|notification|center|menu|early-menu|pair|grab|early]");
 	if (!(display = wl_display_connect(NULL)))
 		die("can't connect to the compositor");
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
@@ -328,11 +331,19 @@ main(int argc, char *argv[])
 		die("the compositor lacks xdg_wm_base");
 	surface = wl_compositor_create_surface(compositor);
 	layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, NULL,
-			bar || notification ? ZWLR_LAYER_SHELL_V1_LAYER_TOP
+			wallpaper ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+			: bar || notification ? ZWLR_LAYER_SHELL_V1_LAYER_TOP
 			: ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
-			bar ? "bar" : center ? "center" : notification ? "notification" : "launcher");
+			wallpaper ? "wallpaper" : bar ? "bar" : center ? "center"
+			: notification ? "notification" : "launcher");
 	zwlr_layer_surface_v1_add_listener(layer, &layer_listener, NULL);
-	if (bar) {
+	if (wallpaper) {
+		zwlr_layer_surface_v1_set_anchor(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+				| ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+				| ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+		zwlr_layer_surface_v1_set_size(layer, 0, 0);
+		zwlr_layer_surface_v1_set_exclusive_zone(layer, -1);
+	} else if (bar) {
 		zwlr_layer_surface_v1_set_anchor(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
 				| ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
 		zwlr_layer_surface_v1_set_size(layer, 0, 30);

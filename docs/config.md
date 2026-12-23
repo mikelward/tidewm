@@ -239,36 +239,38 @@ comes up. The pointer shows a resize cursor there.
   a command has the zone.
 
 With no modifier, a left press within `resize_grab` pixels, 4 by default,
-either side of the edge between the masters and the stack drags it, as
-tide's SPEC §6.6 has it: the edge follows the pointer until the button
-comes up, setting the layout's `mfact`, as the `mfact` command does. The
-pointer shows a resize cursor over the edge, and the windows either side
-see neither the press nor the drag.
+either side of an interior vertical column edge drags it, as
+tide's SPEC §6.6 has it: only the dragged edge follows the pointer until
+the button comes up. The pointer shows a resize cursor over the edge, and
+the windows either side see neither the press nor the drag.
 
-- **The edges** are `tile`'s, `twocol`'s, and `threecol`'s with one
-  stack window. With stacks either side of `threecol`'s master, either
-  of its sides drags it, and it grows or shrinks both ways.
-- **A lone window's** left and right sides drag its width, and it stays
-  centered. The width is its workspace's own on that monitor, in place of
+- **The edges** are every interior vertical boundary between columns:
+  `tile`'s master/stack edge, every column boundary in `twocol` (including
+  between masters, with or without a stack), and both sides of `threecol`'s
+  center master. Dragging an edge moves only that edge, leaving the other
+  columns in place; changing `mfact` or `nmaster` resets `threecol` and
+  `twocol` to symmetric/equal columns.
+- **A lone window's** left and right sides drag its width when it isn't
+  the monitor's full width, and it stays centered. Screen edges never drag.
+  The width is its workspace's own on that monitor, in place of
   the `single_window` lines, whenever that workspace is down to one
   window there, until `single_width reset` ([`ipc.md`](ipc.md)).
 - **A shadow across the edge** is part of the zone, as far as it
   reaches. With `shadows active`, that's the focused tile's, on its
   neighbor's side of the edge and only beside that tile. With
   `shadows all`, it's both sides, down the whole edge. A lone window's
-  shadow drags its width the same way. `resize_grab 0` still turns the
-  drag off.
+  shadow drags its width the same way, including over a background
+  wallpaper layer. `resize_grab 0` still turns the drag off.
 - **Focus doesn't follow the pointer** into a shadow's zone, a tile's
   or a floating window's, so the shadow stays where it is to be dragged.
   Focus moves once the pointer is past it.
-- **There's no edge** between a stack's rows, which are always equal,
-  between `twocol`'s masters, which share their side equally, or in
-  `monocle`.
+- **There's no edge** between a stack's rows, which are always equal, or
+  in `monocle`.
 - **The press goes to what's there**, as usual, over a floating window
-  or its resize zone, a layer surface, such as a notification or a bar's
-  popover, or a window's popup; on a monitor that isn't focused; under a fullscreen or
-  maximized window; and while a menu grabs the pointer or a focus grab
-  holds, so a click outside it closes it.
+  or its resize zone, a top or overlay layer surface (such as a bar or
+  notification) or any layer popup, or a window's popup; on a monitor that
+  isn't focused; under a fullscreen or maximized window; and while a menu
+  grabs the pointer or a focus grab holds, so a click outside it closes it.
 
 `bindsym --whole-window` binds a button, with modifiers or not, as
 `bindsym --whole-window Mod4+button2 maximize toggle`. Its commands run

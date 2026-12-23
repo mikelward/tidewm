@@ -164,31 +164,92 @@ class TileTest(SplitTest):
 
 
 class OtherLayoutsTest(SplitTest):
-    def test_twocols_edge_is_before_the_stack(self):
+    def test_twocols_edges_move_independently(self):
         x, y, w, h = self.area()
         first, second, stack = self.windows_in("twocol", 3, 0.5)
-        edge = self.box(stack)[0]
-        self.drag(edge, y + h // 2, edge + 128)
-        self.assertEqual(self.box(stack)[0], edge + 128)
-        self.assertEqual(self.box(second)[0] + self.box(second)[2], edge + 128)
-
-    def test_no_edge_between_twocols_masters(self):
-        x, y, w, h = self.area()
-        ids = self.windows_in("twocol", 3, 0.5)
-        before = self.boxes(ids)
+        before = self.boxes([first, second, stack])
         between = before[1][0]
-        self.drag(between, y + h // 2, between + 100)
-        self.assertEqual(self.boxes(ids), before)
+        stack_edge = before[2][0]
+        # Dragging the left edge of the second master moves only that edge
+        self.drag(between, y + h // 2, between + 64)
+        self.assertEqual(self.boxes([first, second, stack]), [
+            (x, y, between + 64 - x, h),
+            (between + 64, y, stack_edge - (between + 64), h),
+            (stack_edge, y, x + w - stack_edge, h),
+        ])
+        # Dragging the right edge of the second master leaves the first master in place
+        self.drag(stack_edge, y + h // 2, stack_edge + 128)
+        self.assertEqual(self.boxes([first, second, stack]), [
+            (x, y, between + 64 - x, h),
+            (between + 64, y, stack_edge + 128 - (between + 64), h),
+            (stack_edge + 128, y, x + w - (stack_edge + 128), h),
+        ])
+        # mfact resets the masters back to equal widths
+        self.command(self.connect(), "mfact 0.5")
+        self.assertEqual(self.boxes([first, second, stack]), before)
 
-    def test_threecols_master_grows_both_ways_from_either_side(self):
+    def test_twocol_narrow_mfact_edges_drag_without_jumping(self):
         x, y, w, h = self.area()
-        master, _, _ = self.windows_in("threecol", 3)
-        left = self.box(master)[0]
-        self.drag(left, y + h // 2, left - 64)
-        self.assertEqual(self.box(master), (left - 64, y, w - 2 * (left - 64 - x), h))
-        right = left - 64 + self.box(master)[2]
-        self.drag(right, y + h // 2, right - 128)
-        self.assertEqual(self.box(master), (left + 64, y, w - 2 * (left + 64 - x), h))
+        first, second, stack = self.windows_in("twocol", 3, 0.1)
+        between = self.box(second)[0]
+        stack_edge = self.box(stack)[0]
+        # Edge between the two narrow (5%) masters still moves smoothly
+        self.drag(between, y + h // 2, between + 16)
+        self.assertEqual(self.boxes([first, second, stack]), [
+            (x, y, between + 16 - x, h),
+            (between + 16, y, stack_edge - (between + 16), h),
+            (stack_edge, y, x + w - stack_edge, h),
+        ])
+        # Master/stack edge moves by the dragged pixels without jumping to 10%
+        self.drag(stack_edge, y + h // 2, stack_edge + 4)
+        self.assertEqual(self.box(stack)[0], stack_edge + 4)
+        self.assertEqual(self.box(second)[0], between + 16)
+
+    def test_resize_preserves_direction_after_column_drag(self):
+        x, y, w, h = self.area()
+        first, second, stack = self.windows_in("twocol", 3, 0.5)
+        between = self.box(second)[0]
+        # Widen first master from 25% to 35% (448 px on 1280)
+        self.drag(between, y + h // 2, between + 128)
+        dragged_w = self.box(first)[2]
+        self.command(self.connect(), f"[con_id={first}] resize grow width 10 ppt")
+        self.assertGreater(self.box(first)[2], dragged_w)
+        grown_w = self.box(first)[2]
+        self.command(self.connect(), f"[con_id={first}] resize shrink width 10 ppt")
+        self.assertLess(self.box(first)[2], grown_w)
+
+    def test_twocol_with_two_masters_and_no_stack_drags_between_them(self):
+        x, y, w, h = self.area()
+        first, second = self.windows_in("twocol", 2)
+        between = self.box(second)[0]
+        self.drag(between, y + h // 2, between + 100)
+        self.assertEqual(self.boxes([first, second]), [
+            (x, y, between + 100 - x, h),
+            (between + 100, y, x + w - (between + 100), h),
+        ])
+
+    def test_threecols_edges_move_independently(self):
+        x, y, w, h = self.area()
+        master, right_win, left_win = self.windows_in("threecol", 3, 0.5)
+        left_edge = self.box(master)[0]
+        right_edge = left_edge + self.box(master)[2]
+        # Dragging the left edge moves only the left edge; right stack stays put
+        self.drag(left_edge, y + h // 2, left_edge - 64)
+        self.assertEqual(self.boxes([left_win, master, right_win]), [
+            (x, y, left_edge - 64 - x, h),
+            (left_edge - 64, y, right_edge - (left_edge - 64), h),
+            (right_edge, y, x + w - right_edge, h),
+        ])
+        # Dragging the right edge moves only the right edge; left stack stays put
+        self.drag(right_edge, y + h // 2, right_edge - 64)
+        self.assertEqual(self.boxes([left_win, master, right_win]), [
+            (x, y, left_edge - 64 - x, h),
+            (left_edge - 64, y, right_edge - 64 - (left_edge - 64), h),
+            (right_edge - 64, y, x + w - (right_edge - 64), h),
+        ])
+        # mfact re-centers the master symmetrically
+        self.command(self.connect(), "mfact 0.5")
+        self.assertEqual(self.box(master), (left_edge, y, right_edge - left_edge, h))
 
     def test_threecol_with_one_stack_window_drags_as_tile(self):
         x, y, w, h = self.area()
@@ -220,6 +281,33 @@ class LoneWindowTest(SplitTest):
         self.assertEqual(self.box(con), (x + w // 20, y, w * 9 // 10, h))
         self.drag(x + w // 20, y + h // 2, x + w // 4)
         self.assertEqual(self.box(con), (x + w // 4, y, w // 2, h))
+
+    def test_a_full_width_lone_window_has_no_screen_edge_drag(self):
+        self.command(self.connect(), "output HEADLESS-1 mode 1280x720")
+        x, y, w, h = self.area()
+        con, = self.windows_in("tile", 1)
+        self.assertEqual(self.box(con), (x, y, w, h))
+        self.drag(x, y + h // 2, x + 200)
+        self.assertEqual(self.box(con), (x, y, w, h))
+        self.drag(x + w - 1, y + h // 2, x + w - 200)
+        self.assertEqual(self.box(con), (x, y, w, h))
+
+    def test_a_lone_windows_sides_drag_over_a_wallpaper(self):
+        x, y, w, h = self.area()
+        bg = subprocess.Popen([LAUNCHER, "wallpaper"], env=self.wm.env, bufsize=0,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.wm.clients.append(bg)
+        self.addCleanup(bg.stdout.close)
+        self.assertEqual(self.line(bg), b"open\n")
+        con, = self.windows_in("tile", 1)
+        left = x + w // 10
+        right = x + w * 9 // 10
+        self.assertEqual(self.box(con), (left, y, w * 8 // 10, h))
+        # Outside the window edge, over the background wallpaper layer
+        self.drag(right + 2, y + h // 2, right + 2 - w // 10)
+        self.assertEqual(self.box(con), (x + w // 5, y, w * 6 // 10, h))
+        self.drag(x + w // 5 - 2, y + h // 2, x + w // 10 - 2)
+        self.assertEqual(self.box(con), (left, y, w * 8 // 10, h))
 
     def test_the_width_is_the_parts_own_whenever_its_alone(self):
         x, y, w, h = self.area()
@@ -379,6 +467,20 @@ class NoGrabTest(SplitTest):
         before = self.boxes(ids)
         self.drag(x + w // 2, y + h // 2, x + w // 2 + 100)
         self.assertEqual(self.boxes(ids), before)
+
+
+class OverlappingGrabTest(SplitTest):
+    CONFIG = "shadows all\nshadow_blur_radius 100\n"
+
+    def test_overlapping_grab_zones_pick_the_nearest_edge(self):
+        x, y, w, h = self.area()
+        first, second, stack = self.windows_in("twocol", 3, 0.1)
+        between = self.box(second)[0]
+        stack_edge = self.box(stack)[0]
+        # Both edges' shadow grab zones cover stack_edge; pressing there drags stack_edge, not between
+        self.drag(stack_edge, y + h // 2, stack_edge + 12)
+        self.assertEqual(self.box(second)[0], between)
+        self.assertEqual(self.box(stack)[0], stack_edge + 12)
 
 
 class SuperRightDragTest(SplitTest):
